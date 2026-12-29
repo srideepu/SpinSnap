@@ -96,7 +96,9 @@ class CameraController(private val context: Context) {
         onError: (String) -> Unit = {}
     ) {
         if (currentRecording != null) {
-            onError("Stop video before switching camera")
+            ContextCompat.getMainExecutor(context).execute {
+                onError("Stop video before switching camera")
+            }
             return
         }
         lensFacing = if (lensFacing == CameraSelector.LENS_FACING_BACK) {
@@ -212,7 +214,6 @@ class CameraController(private val context: Context) {
 
     fun stopVideoRecording() {
         currentRecording?.stop()
-        currentRecording = null
     }
 
     fun release() {
