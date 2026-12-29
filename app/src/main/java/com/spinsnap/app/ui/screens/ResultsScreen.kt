@@ -19,6 +19,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -123,7 +124,7 @@ fun ResultsScreen(
             )
         } else {
             LazyColumn(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                items(mediaItems, key = { it.id }) { item ->
+                items(mediaItems, key = { "${it.isVideo}_${it.id}" }) { item ->
                     Surface(
                         color = CardGrey,
                         shape = RoundedCornerShape(16.dp),
