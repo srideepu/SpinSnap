@@ -38,6 +38,17 @@ class CameraController(private val context: Context) {
     private var lensFacing: Int = CameraSelector.LENS_FACING_BACK
     private val executor: ExecutorService = Executors.newSingleThreadExecutor()
 
+    val isFrontCamera: Boolean
+        get() = lensFacing == CameraSelector.LENS_FACING_FRONT
+
+    fun setFrontCamera(front: Boolean) {
+        lensFacing = if (front) {
+            CameraSelector.LENS_FACING_FRONT
+        } else {
+            CameraSelector.LENS_FACING_BACK
+        }
+    }
+
     fun startCamera(
         lifecycleOwner: LifecycleOwner,
         previewView: PreviewView,
@@ -214,6 +225,12 @@ class CameraController(private val context: Context) {
 
     fun stopVideoRecording() {
         currentRecording?.stop()
+    }
+
+    fun unbindCamera() {
+        currentRecording?.stop()
+        currentRecording = null
+        cameraProvider?.unbindAll()
     }
 
     fun release() {
