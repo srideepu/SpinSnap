@@ -1,8 +1,13 @@
 package com.spinsnap.app
 
+import android.Manifest
+import android.content.pm.PackageManager
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.camera.view.PreviewView
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -17,6 +22,9 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.core.content.ContextCompat
+import com.spinsnap.app.camera.CameraController
 import com.spinsnap.app.sensor.SensorEngine
 import com.spinsnap.app.vibration.VibrationEngine
 import com.spinsnap.app.vibration.VibrationPattern
@@ -41,10 +49,12 @@ class MainActivity : ComponentActivity() {
 @Composable
 fun SpinSnapHomeScreen() {
     val context = LocalContext.current
+    val activity = context as ComponentActivity
     val scope = rememberCoroutineScope()
 
     val sensorEngine = remember { SensorEngine(context) }
     val vibrationEngine = remember { VibrationEngine(context) }
+    val cameraController = remember { CameraController(context) }
 
     val movement by sensorEngine.state.collectAsState()
 
@@ -54,11 +64,35 @@ fun SpinSnapHomeScreen() {
     var pulseDuration by remember { mutableFloatStateOf(150f) }
     var interval by remember { mutableFloatStateOf(100f) }
 
+    var hasCameraPermission by remember {
+        mutableStateOf(
+            ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) ==
+                PackageManager.PERMISSION_GRANTED
+        )
+    }
+    var previewView by remember { mutableStateOf<PreviewView?>(null) }
+    var cameraMessage by remember { mutableStateOf("Camera not started") }
+
+    val permissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        hasCameraPermission = granted
+        if (granted) {
+            previewView?.let {
+                cameraController.startCamera(activity, it) { err -> cameraMessage = err }
+                cameraMessage = "Camera ready"
+            }
+        } else {
+            cameraMessage = "Camera permission denied"
+        }
+    }
+
     DisposableEffect(Unit) {
         sensorEngine.start()
         onDispose {
             vibrationEngine.stop()
             sensorEngine.stop()
+            cameraController.release()
         }
     }
 
@@ -93,14 +127,14 @@ fun SpinSnapHomeScreen() {
             .padding(20.dp),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
-        Spacer(modifier = Modifier.height(24.dp))
+        Spacer(modifier = Modifier.height(16.dp))
         Text(
             text = "SpinSnap",
-            fontSize = 34.sp,
+            fontSize = 32.sp,
             fontWeight = FontWeight.Bold,
             color = DarkText
         )
-        Spacer(modifier = Modifier.height(16.dp))
+        Spacer(modifier = Modifier.height(12.dp))
 
         // Sensor Card
         Surface(
@@ -110,15 +144,15 @@ fun SpinSnapHomeScreen() {
         ) {
             Column(modifier = Modifier.padding(16.dp)) {
                 Text("Orientation Z: %.1f°".format(movement.orientationZDeg), fontSize = 15.sp, color = DarkText)
-                Spacer(modifier = Modifier.height(6.dp))
+                Spacer(modifier = Modifier.height(4.dp))
                 Text("Accumulated Spin: %.1f°".format(movement.accumulatedSpinDeg), fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = DarkText)
-                Spacer(modifier = Modifier.height(6.dp))
+                Spacer(modifier = Modifier.height(4.dp))
                 Text("Angular Speed: %.1f °/s".format(movement.angularSpeedZDegPerSec), fontSize = 15.sp, color = DarkText)
-                Spacer(modifier = Modifier.height(6.dp))
+                Spacer(modifier = Modifier.height(4.dp))
                 Text("Linear Accel: %.2f m/s²".format(movement.linearAccel), fontSize = 15.sp, color = DarkText)
-                Spacer(modifier = Modifier.height(6.dp))
+                Spacer(modifier = Modifier.height(4.dp))
                 Text("Status: $statusText", fontSize = 15.sp, fontWeight = FontWeight.Bold, color = DarkText)
-                Spacer(modifier = Modifier.height(6.dp))
+                Spacer(modifier = Modifier.height(4.dp))
                 Text(
                     "Vibrator: ${if (vibrationEngine.hasVibrator) "Yes" else "No"} | Amplitude: ${if (vibrationEngine.hasAmplitudeControl) "Yes" else "No"}",
                     fontSize = 13.sp,
@@ -127,7 +161,81 @@ fun SpinSnapHomeScreen() {
             }
         }
 
-        Spacer(modifier = Modifier.height(16.dp))
+        Spacer(modifier = Modifier.height(12.dp))
+
+        // Camera Card
+        Surface(
+            color = CardGrey,
+            shape = RoundedCornerShape(16.dp),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Column(modifier = Modifier.padding(16.dp)) {
+                Text("Camera Preview", fontWeight = FontWeight.Bold, color = DarkText)
+                Spacer(modifier = Modifier.height(8.dp))
+
+                if (hasCameraPermission) {
+                    AndroidView(
+                        factory = { ctx ->
+                            PreviewView(ctx).also { pv ->
+                                previewView = pv
+                                cameraController.startCamera(activity, pv) { err ->
+                                    cameraMessage = err
+                                }
+                                cameraMessage = "Camera ready"
+                            }
+                        },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(220.dp)
+                    )
+                } else {
+                    Button(
+                        onClick = { permissionLauncher.launch(Manifest.permission.CAMERA) },
+                        colors = ButtonDefaults.buttonColors(containerColor = Amber),
+                        shape = RoundedCornerShape(50)
+                    ) {
+                        Text("Allow Camera Permission", color = Color.White)
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(8.dp))
+                Text(cameraMessage, fontSize = 13.sp, color = DarkText)
+
+                Spacer(modifier = Modifier.height(10.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Button(
+                        onClick = {
+                            cameraController.capturePhoto(
+                                onSaved = { uri -> cameraMessage = "Saved: $uri" },
+                                onError = { err -> cameraMessage = err }
+                            )
+                        },
+                        enabled = hasCameraPermission,
+                        colors = ButtonDefaults.buttonColors(containerColor = Amber),
+                        shape = RoundedCornerShape(50)
+                    ) {
+                        Text("Capture Photo", color = Color.White)
+                    }
+
+                    OutlinedButton(
+                        onClick = {
+                            previewView?.let { pv ->
+                                cameraController.switchCamera(activity, pv) { err ->
+                                    cameraMessage = err
+                                }
+                                cameraMessage = "Camera switched"
+                            }
+                        },
+                        enabled = hasCameraPermission,
+                        shape = RoundedCornerShape(50)
+                    ) {
+                        Text("Switch Camera")
+                    }
+                }
+            }
+        }
+
+        Spacer(modifier = Modifier.height(12.dp))
 
         // Vibration Controls Card
         Surface(
@@ -156,40 +264,26 @@ fun SpinSnapHomeScreen() {
                     }
                 }
 
-                Spacer(modifier = Modifier.height(8.dp))
+                Spacer(modifier = Modifier.height(6.dp))
                 Text("Amplitude: ${amplitude.toInt()}", fontSize = 14.sp, color = DarkText)
-                Slider(
-                    value = amplitude,
-                    onValueChange = { amplitude = it },
-                    valueRange = 1f..255f
-                )
+                Slider(value = amplitude, onValueChange = { amplitude = it }, valueRange = 1f..255f)
 
                 Text("Pulse Duration: ${pulseDuration.toInt()} ms", fontSize = 14.sp, color = DarkText)
-                Slider(
-                    value = pulseDuration,
-                    onValueChange = { pulseDuration = it },
-                    valueRange = 30f..500f
-                )
+                Slider(value = pulseDuration, onValueChange = { pulseDuration = it }, valueRange = 30f..500f)
 
                 Text("Interval: ${interval.toInt()} ms", fontSize = 14.sp, color = DarkText)
-                Slider(
-                    value = interval,
-                    onValueChange = { interval = it },
-                    valueRange = 30f..500f
-                )
+                Slider(value = interval, onValueChange = { interval = it }, valueRange = 30f..500f)
             }
         }
 
-        Spacer(modifier = Modifier.height(20.dp))
+        Spacer(modifier = Modifier.height(16.dp))
 
         Row(
             horizontalArrangement = Arrangement.spacedBy(12.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             Button(
-                onClick = {
-                    if (isVibrating) stopVibration() else startVibration()
-                },
+                onClick = { if (isVibrating) stopVibration() else startVibration() },
                 colors = ButtonDefaults.buttonColors(containerColor = Amber),
                 shape = RoundedCornerShape(50)
             ) {
@@ -209,7 +303,7 @@ fun SpinSnapHomeScreen() {
             }
         }
 
-        Spacer(modifier = Modifier.height(12.dp))
+        Spacer(modifier = Modifier.height(10.dp))
 
         Button(
             onClick = { stopVibration() },
@@ -220,6 +314,6 @@ fun SpinSnapHomeScreen() {
             Text("EMERGENCY STOP", color = Color.White, fontWeight = FontWeight.Bold)
         }
 
-        Spacer(modifier = Modifier.height(24.dp))
+        Spacer(modifier = Modifier.height(20.dp))
     }
 }
