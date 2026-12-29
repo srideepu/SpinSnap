@@ -97,7 +97,7 @@ class CameraController(private val context: Context) {
             )
             .build()
 
-        capture.takePhoto(
+        capture.takePicture(
             outputOptions,
             executor,
             object : ImageCapture.OnImageSavedCallback {
