@@ -28,6 +28,8 @@ import com.spinsnap.app.camera.CameraController
 import com.spinsnap.app.sensor.SensorEngine
 import com.spinsnap.app.vibration.VibrationEngine
 import com.spinsnap.app.vibration.VibrationPattern
+import kotlinx.coroutines.delay
+import kotlin.math.abs
 
 private val Amber = Color(0xFFFF9F1C)
 private val OffWhite = Color(0xFFFAFAFA)
@@ -70,8 +72,19 @@ fun SpinSnapHomeScreen() {
                 PackageManager.PERMISSION_GRANTED
         )
     }
+    var hasAudioPermission by remember {
+        mutableStateOf(
+            ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) ==
+                PackageManager.PERMISSION_GRANTED
+        )
+    }
+
     var previewView by remember { mutableStateOf<PreviewView?>(null) }
     var cameraMessage by remember { mutableStateOf("Camera not started") }
+
+    var autoCapture by remember { mutableStateOf(false) }
+    var captureIntervalMs by remember { mutableFloatStateOf(2000f) }
+    var isRecordingVideo by remember { mutableStateOf(false) }
 
     val permissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
@@ -87,12 +100,30 @@ fun SpinSnapHomeScreen() {
         }
     }
 
+    val audioPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        hasAudioPermission = granted
+        cameraMessage = if (granted) "Microphone allowed" else "Video will record without audio"
+    }
+
     DisposableEffect(Unit) {
         sensorEngine.start()
         onDispose {
             vibrationEngine.stop()
             sensorEngine.stop()
             cameraController.release()
+        }
+    }
+
+    // Automatic capture interval while vibration is active
+    LaunchedEffect(autoCapture, isVibrating, captureIntervalMs) {
+        while (autoCapture && isVibrating) {
+            cameraController.capturePhoto(
+                onSaved = { uri -> cameraMessage = "Auto saved: $uri" },
+                onError = { err -> cameraMessage = err }
+            )
+            delay(captureIntervalMs.toLong())
         }
     }
 
@@ -119,6 +150,12 @@ fun SpinSnapHomeScreen() {
         else -> "Stationary"
     }
 
+    val spinProgress = (abs(movement.accumulatedSpinDeg) / 360f).coerceIn(0f, 1f)
+    val spinProgressText = "%.1f%% (%s)".format(
+        spinProgress * 100f,
+        if (spinProgress >= 0.98f) "360° reached" else "Not complete"
+    )
+
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -127,16 +164,16 @@ fun SpinSnapHomeScreen() {
             .padding(20.dp),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
-        Spacer(modifier = Modifier.height(16.dp))
+        Spacer(modifier = Modifier.height(12.dp))
         Text(
             text = "SpinSnap",
             fontSize = 32.sp,
             fontWeight = FontWeight.Bold,
             color = DarkText
         )
-        Spacer(modifier = Modifier.height(12.dp))
+        Spacer(modifier = Modifier.height(10.dp))
 
-        // Sensor Card
+        // Sensor + 360 Progress Card
         Surface(
             color = CardGrey,
             shape = RoundedCornerShape(16.dp),
@@ -147,6 +184,15 @@ fun SpinSnapHomeScreen() {
                 Spacer(modifier = Modifier.height(4.dp))
                 Text("Accumulated Spin: %.1f°".format(movement.accumulatedSpinDeg), fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = DarkText)
                 Spacer(modifier = Modifier.height(4.dp))
+                Text("360° Progress: $spinProgressText", fontSize = 15.sp, fontWeight = FontWeight.Bold, color = DarkText)
+                LinearProgressIndicator(
+                    progress = { spinProgress },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 4.dp),
+                    color = Amber
+                )
+                Spacer(modifier = Modifier.height(6.dp))
                 Text("Angular Speed: %.1f °/s".format(movement.angularSpeedZDegPerSec), fontSize = 15.sp, color = DarkText)
                 Spacer(modifier = Modifier.height(4.dp))
                 Text("Linear Accel: %.2f m/s²".format(movement.linearAccel), fontSize = 15.sp, color = DarkText)
@@ -198,11 +244,14 @@ fun SpinSnapHomeScreen() {
                     }
                 }
 
-                Spacer(modifier = Modifier.height(8.dp))
-                Text(cameraMessage, fontSize = 13.sp, color = DarkText)
+                Spacer(modifier = Modifier.height(6.dp))
+                Text(cameraMessage, fontSize = 12.sp, color = DarkText)
 
-                Spacer(modifier = Modifier.height(10.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Spacer(modifier = Modifier.height(8.dp))
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
                     Button(
                         onClick = {
                             cameraController.capturePhoto(
@@ -214,7 +263,7 @@ fun SpinSnapHomeScreen() {
                         colors = ButtonDefaults.buttonColors(containerColor = Amber),
                         shape = RoundedCornerShape(50)
                     ) {
-                        Text("Capture Photo", color = Color.White)
+                        Text("Capture Photo", color = Color.White, fontSize = 13.sp)
                     }
 
                     OutlinedButton(
@@ -226,12 +275,94 @@ fun SpinSnapHomeScreen() {
                                 cameraMessage = "Camera switched"
                             }
                         },
-                        enabled = hasCameraPermission,
+                        enabled = hasCameraPermission && !isRecordingVideo,
                         shape = RoundedCornerShape(50)
                     ) {
-                        Text("Switch Camera")
+                        Text("Switch", fontSize = 13.sp)
                     }
                 }
+
+                Spacer(modifier = Modifier.height(8.dp))
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Button(
+                        onClick = {
+                            if (isRecordingVideo) {
+                                cameraController.stopVideoRecording()
+                                isRecordingVideo = false
+                                cameraMessage = "Video stopped"
+                            } else {
+                                cameraController.startVideoRecording(
+                                    onStarted = {
+                                        isRecordingVideo = true
+                                        cameraMessage = "Recording video..."
+                                    },
+                                    onSaved = { uri ->
+                                        isRecordingVideo = false
+                                        cameraMessage = "Video saved: $uri"
+                                    },
+                                    onError = { err ->
+                                        isRecordingVideo = false
+                                        cameraMessage = err
+                                    }
+                                )
+                            }
+                        },
+                        enabled = hasCameraPermission,
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = if (isRecordingVideo) DangerRed else Amber
+                        ),
+                        shape = RoundedCornerShape(50)
+                    ) {
+                        Text(
+                            text = if (isRecordingVideo) "Stop Video" else "Record Video",
+                            color = Color.White,
+                            fontSize = 13.sp
+                        )
+                    }
+
+                    if (!hasAudioPermission) {
+                        OutlinedButton(
+                            onClick = {
+                                audioPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                            },
+                            shape = RoundedCornerShape(50)
+                        ) {
+                            Text("Allow Mic", fontSize = 12.sp)
+                        }
+                    }
+                }
+            }
+        }
+
+        Spacer(modifier = Modifier.height(12.dp))
+
+        // Auto Capture Card
+        Surface(
+            color = CardGrey,
+            shape = RoundedCornerShape(16.dp),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Column(modifier = Modifier.padding(16.dp)) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text("Auto Capture while vibrating", fontWeight = FontWeight.Bold, color = DarkText)
+                    Switch(
+                        checked = autoCapture,
+                        onCheckedChange = { autoCapture = it }
+                    )
+                }
+                Text("Capture Interval: ${captureIntervalMs.toInt()} ms", fontSize = 14.sp, color = DarkText)
+                Slider(
+                    value = captureIntervalMs,
+                    onValueChange = { captureIntervalMs = it },
+                    valueRange = 500f..5000f
+                )
             }
         }
 
@@ -306,7 +437,13 @@ fun SpinSnapHomeScreen() {
         Spacer(modifier = Modifier.height(10.dp))
 
         Button(
-            onClick = { stopVibration() },
+            onClick = {
+                stopVibration()
+                if (isRecordingVideo) {
+                    cameraController.stopVideoRecording()
+                    isRecordingVideo = false
+                }
+            },
             colors = ButtonDefaults.buttonColors(containerColor = DangerRed),
             shape = RoundedCornerShape(50),
             modifier = Modifier.fillMaxWidth()
