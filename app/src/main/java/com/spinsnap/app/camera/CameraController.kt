@@ -1,7 +1,9 @@
 package com.spinsnap.app.camera
 
+import android.Manifest
 import android.content.ContentValues
 import android.content.Context
+import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Environment
 import android.provider.MediaStore
@@ -10,6 +12,14 @@ import androidx.camera.core.ImageCapture
 import androidx.camera.core.ImageCaptureException
 import androidx.camera.core.Preview
 import androidx.camera.lifecycle.ProcessCameraProvider
+import androidx.camera.video.FallbackStrategy
+import androidx.camera.video.MediaStoreOutputOptions
+import androidx.camera.video.Quality
+import androidx.camera.video.QualitySelector
+import androidx.camera.video.Recorder
+import androidx.camera.video.Recording
+import androidx.camera.video.VideoCapture
+import androidx.camera.video.VideoRecordEvent
 import androidx.camera.view.PreviewView
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.LifecycleOwner
@@ -23,6 +33,8 @@ class CameraController(private val context: Context) {
 
     private var cameraProvider: ProcessCameraProvider? = null
     private var imageCapture: ImageCapture? = null
+    private var videoCapture: VideoCapture<Recorder>? = null
+    private var currentRecording: Recording? = null
     private var lensFacing: Int = CameraSelector.LENS_FACING_BACK
     private val executor: ExecutorService = Executors.newSingleThreadExecutor()
 
@@ -31,6 +43,7 @@ class CameraController(private val context: Context) {
         previewView: PreviewView,
         onError: (String) -> Unit = {}
     ) {
+        val mainExecutor = ContextCompat.getMainExecutor(context)
         val providerFuture = ProcessCameraProvider.getInstance(context)
         providerFuture.addListener({
             try {
@@ -41,9 +54,21 @@ class CameraController(private val context: Context) {
                     it.setSurfaceProvider(previewView.surfaceProvider)
                 }
 
-                imageCapture = ImageCapture.Builder()
+                val imgCap = ImageCapture.Builder()
                     .setCaptureMode(ImageCapture.CAPTURE_MODE_MINIMIZE_LATENCY)
                     .build()
+                imageCapture = imgCap
+
+                val recorder = Recorder.Builder()
+                    .setQualitySelector(
+                        QualitySelector.from(
+                            Quality.HD,
+                            FallbackStrategy.higherQualityOrLowerThan(Quality.SD)
+                        )
+                    )
+                    .build()
+                val vidCap = VideoCapture.withOutput(recorder)
+                videoCapture = vidCap
 
                 val selector = if (lensFacing == CameraSelector.LENS_FACING_FRONT) {
                     CameraSelector.DEFAULT_FRONT_CAMERA
@@ -52,11 +77,17 @@ class CameraController(private val context: Context) {
                 }
 
                 provider.unbindAll()
-                provider.bindToLifecycle(lifecycleOwner, selector, preview, imageCapture)
+                provider.bindToLifecycle(
+                    lifecycleOwner,
+                    selector,
+                    preview,
+                    imgCap,
+                    vidCap
+                )
             } catch (e: Exception) {
-                onError(e.message ?: "Camera start failed")
+                mainExecutor.execute { onError(e.message ?: "Camera start failed") }
             }
-        }, ContextCompat.getMainExecutor(context))
+        }, mainExecutor)
     }
 
     fun switchCamera(
@@ -64,6 +95,10 @@ class CameraController(private val context: Context) {
         previewView: PreviewView,
         onError: (String) -> Unit = {}
     ) {
+        if (currentRecording != null) {
+            onError("Stop video before switching camera")
+            return
+        }
         lensFacing = if (lensFacing == CameraSelector.LENS_FACING_BACK) {
             CameraSelector.LENS_FACING_FRONT
         } else {
@@ -74,12 +109,13 @@ class CameraController(private val context: Context) {
 
     fun capturePhoto(onSaved: (String) -> Unit, onError: (String) -> Unit) {
         val capture = imageCapture
+        val mainExecutor = ContextCompat.getMainExecutor(context)
         if (capture == null) {
-            onError("Camera not ready")
+            mainExecutor.execute { onError("Camera not ready") }
             return
         }
 
-        val name = "SpinSnap_" + SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date()) + ".jpg"
+        val name = "SpinSnap_" + SimpleDateFormat("yyyyMMdd_HHmmss_SSS", Locale.US).format(Date()) + ".jpg"
         val contentValues = ContentValues().apply {
             put(MediaStore.Images.Media.DISPLAY_NAME, name)
             put(MediaStore.Images.Media.MIME_TYPE, "image/jpeg")
@@ -109,17 +145,79 @@ class CameraController(private val context: Context) {
                         }
                         context.contentResolver.update(uri, update, null, null)
                     }
-                    onSaved(uri?.toString() ?: "Saved to Gallery")
+                    mainExecutor.execute {
+                        onSaved(uri?.toString() ?: "Saved to Gallery")
+                    }
                 }
 
                 override fun onError(exception: ImageCaptureException) {
-                    onError(exception.message ?: "Photo capture failed")
+                    mainExecutor.execute {
+                        onError(exception.message ?: "Photo capture failed")
+                    }
                 }
             }
         )
     }
 
+    fun startVideoRecording(
+        onStarted: () -> Unit,
+        onSaved: (String) -> Unit,
+        onError: (String) -> Unit
+    ) {
+        val mainExecutor = ContextCompat.getMainExecutor(context)
+        val vc = videoCapture
+        if (vc == null) {
+            mainExecutor.execute { onError("Video not ready") }
+            return
+        }
+        if (currentRecording != null) return
+
+        val name = "SpinSnap_" + SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date()) + ".mp4"
+        val contentValues = ContentValues().apply {
+            put(MediaStore.Video.Media.DISPLAY_NAME, name)
+            put(MediaStore.Video.Media.MIME_TYPE, "video/mp4")
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                put(MediaStore.Video.Media.RELATIVE_PATH, Environment.DIRECTORY_MOVIES + "/SpinSnap")
+            }
+        }
+
+        val mediaStoreOutput = MediaStoreOutputOptions.Builder(
+            context.contentResolver,
+            MediaStore.Video.Media.EXTERNAL_CONTENT_URI
+        )
+            .setContentValues(contentValues)
+            .build()
+
+        val pending = vc.output.prepareRecording(context, mediaStoreOutput)
+        if (ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) ==
+            PackageManager.PERMISSION_GRANTED
+        ) {
+            pending.withAudioEnabled()
+        }
+
+        currentRecording = pending.start(mainExecutor) { event ->
+            when (event) {
+                is VideoRecordEvent.Start -> onStarted()
+                is VideoRecordEvent.Finalize -> {
+                    currentRecording = null
+                    if (!event.hasError()) {
+                        onSaved(event.outputResults.outputUri.toString())
+                    } else {
+                        onError("Video error code: ${event.error}")
+                    }
+                }
+            }
+        }
+    }
+
+    fun stopVideoRecording() {
+        currentRecording?.stop()
+        currentRecording = null
+    }
+
     fun release() {
+        currentRecording?.stop()
+        currentRecording = null
         cameraProvider?.unbindAll()
         executor.shutdown()
     }
