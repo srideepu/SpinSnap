@@ -26,22 +26,22 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
 import com.spinsnap.app.camera.CameraController
 import com.spinsnap.app.sensor.SensorEngine
+import com.spinsnap.app.ui.theme.Amber
+import com.spinsnap.app.ui.theme.CardGrey
+import com.spinsnap.app.ui.theme.DangerRed
+import com.spinsnap.app.ui.theme.DarkText
+import com.spinsnap.app.ui.theme.OffWhite
+import com.spinsnap.app.ui.theme.SpinSnapTheme
 import com.spinsnap.app.vibration.VibrationEngine
 import com.spinsnap.app.vibration.VibrationPattern
 import kotlinx.coroutines.delay
 import kotlin.math.abs
 
-private val Amber = Color(0xFFFF9F1C)
-private val OffWhite = Color(0xFFFAFAFA)
-private val CardGrey = Color(0xFFF0F0F0)
-private val DarkText = Color(0xFF1A1A1A)
-private val DangerRed = Color(0xFFD32F2F)
-
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContent {
-            MaterialTheme {
+            SpinSnapTheme {
                 SpinSnapHomeScreen()
             }
         }
@@ -116,7 +116,6 @@ fun SpinSnapHomeScreen() {
         }
     }
 
-    // Automatic capture interval while vibration is active
     LaunchedEffect(autoCapture, isVibrating, captureIntervalMs) {
         while (autoCapture && isVibrating) {
             cameraController.capturePhoto(
