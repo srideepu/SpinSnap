@@ -1,39 +1,15 @@
 package com.spinsnap.app
 
-import android.Manifest
-import android.content.pm.PackageManager
-import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
-import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
-import androidx.compose.material3.Text
-import androidx.compose.material3.lightColorScheme
-import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
-import androidx.compose.runtime.collectAsState
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.setValue
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -41,71 +17,42 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.core.content.ContextCompat
 import com.spinsnap.app.sensor.SensorEngine
 import com.spinsnap.app.vibration.VibrationEngine
 import com.spinsnap.app.vibration.VibrationPattern
-import kotlinx.coroutines.launch
 
 private val Amber = Color(0xFFFF9F1C)
 private val OffWhite = Color(0xFFFAFAFA)
 private val CardGrey = Color(0xFFF0F0F0)
 private val DarkText = Color(0xFF1A1A1A)
+private val DangerRed = Color(0xFFD32F2F)
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContent {
-            SpinSnapTheme {
-                Surface(
-                    modifier = Modifier.fillMaxSize(),
-                    color = OffWhite
-                ) {
-                    SpinSnapHome()
-                }
+            MaterialTheme {
+                SpinSnapHomeScreen()
             }
         }
     }
 }
 
 @Composable
-fun SpinSnapTheme(content: @Composable () -> Unit) {
-    MaterialTheme(
-        colorScheme = lightColorScheme(
-            primary = Amber,
-            background = OffWhite,
-            surface = Color.White
-        ),
-        content = content
-    )
-}
-
-@Composable
-fun SpinSnapHome() {
+fun SpinSnapHomeScreen() {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
 
-    val vibrationEngine = remember { VibrationEngine(context) }
     val sensorEngine = remember { SensorEngine(context) }
+    val vibrationEngine = remember { VibrationEngine(context) }
 
-    val sensorState by sensorEngine.state.collectAsState()
-    var isRunning by remember { mutableStateOf(false) }
+    val movement by sensorEngine.state.collectAsState()
 
-    val permissionLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.RequestPermission()
-    ) { granted ->
-        if (granted) {
-            isRunning = true
-            sensorEngine.resetRotation()
-            vibrationEngine.startPattern(
-                scope = scope,
-                pattern = VibrationPattern.PULSE,
-                amplitude = 255,
-                pulseDurationMs = 120,
-                intervalMs = 100
-            )
-        }
-    }
+    var isVibrating by remember { mutableStateOf(false) }
+    var pattern by remember { mutableStateOf(VibrationPattern.PULSE) }
+    var amplitude by remember { mutableFloatStateOf(255f) }
+    var pulseDuration by remember { mutableFloatStateOf(150f) }
+    var interval by remember { mutableFloatStateOf(100f) }
 
     DisposableEffect(Unit) {
         sensorEngine.start()
@@ -115,101 +62,164 @@ fun SpinSnapHome() {
         }
     }
 
+    fun startVibration() {
+        vibrationEngine.startPattern(
+            scope = scope,
+            pattern = pattern,
+            amplitude = amplitude.toInt().coerceIn(1, 255),
+            pulseDurationMs = pulseDuration.toLong(),
+            intervalMs = interval.toLong()
+        )
+        isVibrating = true
+    }
+
+    fun stopVibration() {
+        vibrationEngine.stop()
+        isVibrating = false
+    }
+
+    val statusText = when {
+        isVibrating && movement.isMoving -> "Vibrating | Moving"
+        isVibrating -> "Vibrating | Stationary"
+        movement.isMoving -> "Moving"
+        else -> "Stationary"
+    }
+
     Column(
         modifier = Modifier
             .fillMaxSize()
             .background(OffWhite)
-            .padding(24.dp),
-        verticalArrangement = Arrangement.Center,
+            .verticalScroll(rememberScrollState())
+            .padding(20.dp),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
+        Spacer(modifier = Modifier.height(24.dp))
         Text(
             text = "SpinSnap",
-            fontSize = 36.sp,
+            fontSize = 34.sp,
             fontWeight = FontWeight.Bold,
             color = DarkText
         )
+        Spacer(modifier = Modifier.height(16.dp))
 
-        Spacer(modifier = Modifier.height(24.dp))
-
-        Card(
-            modifier = Modifier.fillMaxWidth(),
-            colors = CardDefaults.cardColors(containerColor = CardGrey),
-            shape = RoundedCornerShape(16.dp)
+        // Sensor Card
+        Surface(
+            color = CardGrey,
+            shape = RoundedCornerShape(16.dp),
+            modifier = Modifier.fillMaxWidth()
         ) {
-            Column(
-                modifier = Modifier.padding(16.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                Text("Rotation Z: ${"%.1f".format(sensorState.rotationDegreesZ)}°", color = DarkText)
-                Text("Angular Speed: ${"%.1f".format(sensorState.angularSpeedDegPerSec)} °/s", color = DarkText)
-                Text("Linear Accel: ${"%.2f".format(sensorState.linearAcceleration)} m/s²", color = DarkText)
+            Column(modifier = Modifier.padding(16.dp)) {
+                Text("Orientation Z: %.1f°".format(movement.orientationZDeg), fontSize = 15.sp, color = DarkText)
+                Spacer(modifier = Modifier.height(6.dp))
+                Text("Accumulated Spin: %.1f°".format(movement.accumulatedSpinDeg), fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = DarkText)
+                Spacer(modifier = Modifier.height(6.dp))
+                Text("Angular Speed: %.1f °/s".format(movement.angularSpeedZDegPerSec), fontSize = 15.sp, color = DarkText)
+                Spacer(modifier = Modifier.height(6.dp))
+                Text("Linear Accel: %.2f m/s²".format(movement.linearAccel), fontSize = 15.sp, color = DarkText)
+                Spacer(modifier = Modifier.height(6.dp))
+                Text("Status: $statusText", fontSize = 15.sp, fontWeight = FontWeight.Bold, color = DarkText)
+                Spacer(modifier = Modifier.height(6.dp))
                 Text(
-                    text = if (sensorState.isStationary) "Status: Stationary" else "Status: Moving",
-                    color = DarkText,
-                    fontWeight = FontWeight.SemiBold
-                )
-                Text(
-                    text = "Vibrator: ${if (vibrationEngine.hasVibrator) "Yes" else "No"} | " +
-                            "Amplitude control: ${if (vibrationEngine.hasAmplitudeControl) "Yes" else "No"}",
+                    "Vibrator: ${if (vibrationEngine.hasVibrator) "Yes" else "No"} | Amplitude: ${if (vibrationEngine.hasAmplitudeControl) "Yes" else "No"}",
+                    fontSize = 13.sp,
                     color = DarkText
-                )
-            }
-        }
-
-        Spacer(modifier = Modifier.height(32.dp))
-
-        Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-            Button(
-                onClick = {
-                    if (!isRunning) {
-                        val granted = ContextCompat.checkSelfPermission(
-                            context, Manifest.permission.VIBRATE
-                        ) == PackageManager.PERMISSION_GRANTED
-                        if (granted) {
-                            isRunning = true
-                            sensorEngine.resetRotation()
-                            vibrationEngine.startPattern(
-                                scope = scope,
-                                pattern = VibrationPattern.PULSE,
-                                amplitude = 255,
-                                pulseDurationMs = 120,
-                                intervalMs = 100
-                            )
-                        } else {
-                            permissionLauncher.launch(Manifest.permission.VIBRATE)
-                        }
-                    } else {
-                        isRunning = false
-                        vibrationEngine.stop()
-                    }
-                },
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = if (isRunning) Color(0xFFD32F2F) else Amber
-                ),
-                shape = RoundedCornerShape(24.dp)
-            ) {
-                Text(
-                    text = if (isRunning) "STOP" else "START",
-                    fontSize = 20.sp,
-                    color = Color.White
                 )
             }
         }
 
         Spacer(modifier = Modifier.height(16.dp))
 
-        if (!vibrationEngine.hasVibrator) {
-            Text(
-                text = "This device has no vibrator",
-                color = Color.Red
-            )
-        } else if (!vibrationEngine.hasAmplitudeControl) {
-            Text(
-                text = "Amplitude control not supported on this device; using default intensity.",
-                color = Color.Gray,
-                fontSize = 12.sp
-            )
+        // Vibration Controls Card
+        Surface(
+            color = CardGrey,
+            shape = RoundedCornerShape(16.dp),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Column(modifier = Modifier.padding(16.dp)) {
+                Text("Vibration Pattern", fontWeight = FontWeight.Bold, color = DarkText)
+                Spacer(modifier = Modifier.height(8.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    listOf(
+                        VibrationPattern.PULSE to "Pulse",
+                        VibrationPattern.CONTINUOUS to "Cont",
+                        VibrationPattern.ROTATE_LEFT to "Left",
+                        VibrationPattern.ROTATE_RIGHT to "Right"
+                    ).forEach { (p, label) ->
+                        FilterChip(
+                            selected = pattern == p,
+                            onClick = { pattern = p },
+                            label = { Text(label, fontSize = 12.sp) }
+                        )
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(8.dp))
+                Text("Amplitude: ${amplitude.toInt()}", fontSize = 14.sp, color = DarkText)
+                Slider(
+                    value = amplitude,
+                    onValueChange = { amplitude = it },
+                    valueRange = 1f..255f
+                )
+
+                Text("Pulse Duration: ${pulseDuration.toInt()} ms", fontSize = 14.sp, color = DarkText)
+                Slider(
+                    value = pulseDuration,
+                    onValueChange = { pulseDuration = it },
+                    valueRange = 30f..500f
+                )
+
+                Text("Interval: ${interval.toInt()} ms", fontSize = 14.sp, color = DarkText)
+                Slider(
+                    value = interval,
+                    onValueChange = { interval = it },
+                    valueRange = 30f..500f
+                )
+            }
         }
+
+        Spacer(modifier = Modifier.height(20.dp))
+
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Button(
+                onClick = {
+                    if (isVibrating) stopVibration() else startVibration()
+                },
+                colors = ButtonDefaults.buttonColors(containerColor = Amber),
+                shape = RoundedCornerShape(50)
+            ) {
+                Text(
+                    text = if (isVibrating) "STOP" else "START",
+                    fontSize = 18.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = Color.White
+                )
+            }
+
+            OutlinedButton(
+                onClick = { sensorEngine.resetSpin() },
+                shape = RoundedCornerShape(50)
+            ) {
+                Text("Reset Spin")
+            }
+        }
+
+        Spacer(modifier = Modifier.height(12.dp))
+
+        Button(
+            onClick = { stopVibration() },
+            colors = ButtonDefaults.buttonColors(containerColor = DangerRed),
+            shape = RoundedCornerShape(50),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Text("EMERGENCY STOP", color = Color.White, fontWeight = FontWeight.Bold)
+        }
+
+        Spacer(modifier = Modifier.height(24.dp))
     }
 }
